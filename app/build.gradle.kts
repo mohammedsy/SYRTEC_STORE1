@@ -12,9 +12,10 @@ android {
         applicationId = "com.ajyad.admin"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
+        // Only the suggested store on first launch: the store is chosen in the app.
         val server = (project.findProperty("SERVER_URL") as String?)?.trim().orEmpty().trimEnd('/')
         require(server.startsWith("https://")) { "SERVER_URL must start with https://" }
         buildConfigField("String", "SERVER_URL", "\"$server\"")

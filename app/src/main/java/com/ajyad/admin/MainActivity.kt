@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
@@ -27,15 +28,34 @@ import org.json.JSONObject
  * The store's admin panel in a WebView. Sign-in (password + authenticator code)
  * is the panel's own. While signed in, the phone's push token is sent to the
  * store over the same session, which is how alerts find this device.
+ *
+ * The store is chosen on the phone (SettingsActivity). The sign-in stays: the
+ * panel's "remember me" is ticked for you, and cookies are written to disk
+ * whenever the app goes to the background. The phone's own lock can guard it.
  */
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private val host: String = Uri.parse(BuildConfig.SERVER_URL).host ?: ""
+    private lateinit var server: String
+    private lateinit var host: String
+
+    /** When the app last went to the background (0: not since it opened). */
+    private var pausedAt = 0L
+    private var unlocking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // No store chosen yet (first launch): ask for it first.
+        val saved = StoreConfig.url(this)
+        if (saved == null) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+            finish()
+            return
+        }
+        server = saved
+        host = StoreConfig.host(this)
 
         web = WebView(this)
         setContentView(web)
@@ -51,7 +71,7 @@ class MainActivity : Activity() {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "$userAgentString AjyadAdminApp/1.0"
+            userAgentString = "$userAgentString AjyadAdminApp/${BuildConfig.VERSION_NAME}"
         }
 
         web.addJavascriptInterface(Bridge(), "AjyadApp")
@@ -59,7 +79,11 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
-                if (uri.host == host) return false
+                if (uri.scheme == SETTINGS_SCHEME) {
+                    openSettings()
+                    return true
+                }
+                if (uri.scheme == "https" && uri.host == host) return false
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 } catch (_: ActivityNotFoundException) {
@@ -69,7 +93,10 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 val uri = Uri.parse(url ?: return)
-                if (uri.host == host && (uri.path ?: "").startsWith("/admin")) registerPush()
+                if (uri.host != host) return
+                val path = uri.path ?: ""
+                if (path.startsWith("/admin")) registerPush()
+                if (path.endsWith("/login")) tickRememberMe()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -79,7 +106,9 @@ class MainActivity : Activity() {
                     <body style="font-family:sans-serif;text-align:center;padding:48px 24px;background:#FBF6F1;color:#3A2418">
                     <h2>${getString(R.string.offline_title)}</h2>
                     <p>${getString(R.string.offline_body)}</p>
-                    <p><a href="${BuildConfig.SERVER_URL}/admin" style="display:inline-block;padding:12px 28px;border-radius:999px;background:#7B3F25;color:#fff;text-decoration:none">${getString(R.string.retry)}</a></p>
+                    <p style="direction:ltr;color:#7A6A60;font-size:13px">$server</p>
+                    <p><a href="$server/admin" style="display:inline-block;padding:12px 28px;border-radius:999px;background:#7B3F25;color:#fff;text-decoration:none">${getString(R.string.retry)}</a></p>
+                    <p><a href="$SETTINGS_SCHEME://settings" style="color:#7B3F25">${getString(R.string.change_store)}</a></p>
                     </body></html>
                 """.trimIndent()
                 view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
@@ -133,6 +162,35 @@ class MainActivity : Activity() {
         web.loadUrl(target(intent))
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Keep the sign-in even if the phone kills the app in the background.
+        CookieManager.getInstance().flush()
+        if (!unlocking) {
+            pausedAt = System.currentTimeMillis()
+            AppLock.wentAway()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::web.isInitialized) return
+
+        if (unlocking) return
+        if (AppLock.needed(this)) {
+            web.visibility = View.INVISIBLE
+            unlocking = AppLock.ask(this)
+            if (unlocking) return
+            AppLock.markUnlocked() // the phone has no lock any more
+        }
+        web.visibility = View.VISIBLE
+
+        // A page left open for long holds an expired form token: reload it, the
+        // remembered sign-in brings the session back.
+        if (pausedAt != 0L && System.currentTimeMillis() - pausedAt > RELOAD_AFTER) web.reload()
+        pausedAt = 0L
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
@@ -145,6 +203,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == AppLock.REQUEST_UNLOCK) {
+            unlocking = false
+            if (resultCode == RESULT_OK) AppLock.markUnlocked() else finish()
+            return
+        }
         if (requestCode == REQUEST_FILE) {
             fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             fileCallback = null
@@ -157,7 +220,25 @@ class MainActivity : Activity() {
     private fun target(intent: Intent?): String {
         val path = intent?.getStringExtra(EXTRA_URL)
         val safe = path != null && path.startsWith("/") && !path.startsWith("//") && !path.contains("\\")
-        return BuildConfig.SERVER_URL + (if (safe) path else "/admin")
+        return server + (if (safe) path else "/admin")
+    }
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    /**
+     * Ticks the panel's "remember me" on the sign-in page, so the sign-in
+     * outlives the short session and the app stays signed in.
+     */
+    private fun tickRememberMe() {
+        val js = """
+            (function(){try{
+              var box=document.querySelector('input[type=checkbox][id$="remember"],input[type=checkbox][wire\\:model$="remember"],input[type=checkbox][name="remember"]');
+              if(box&&!box.checked){box.click();}
+            }catch(e){}})();
+        """.trimIndent()
+        web.evaluateJavascript(js, null)
     }
 
     private fun askNotificationPermission() {
@@ -206,6 +287,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_URL = "url"
+        private const val SETTINGS_SCHEME = "ajyad-app"
+        private const val RELOAD_AFTER = 30L * 60 * 1000
         const val PREFS = "ajyad"
         const val KEY_REGISTERED_AT = "registered_at"
         private const val REQUEST_FILE = 100

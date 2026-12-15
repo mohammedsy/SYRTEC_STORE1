@@ -6,4 +6,15 @@
     <string name="offline_title">تعذّر الاتصال بالمتجر</string>
     <string name="offline_body">تأكد من الإنترنت ثم أعد المحاولة.</string>
     <string name="retry">إعادة المحاولة</string>
+    <string name="change_store">تغيير رابط المتجر</string>
+    <string name="settings_title">إعدادات التطبيق</string>
+    <string name="settings_short">رابط المتجر</string>
+    <string name="settings_hint">اكتب رابط المتجر الذي يعمل عليه التطبيق. تبقى مسجّل الدخول عليه حتى تسجّل الخروج بنفسك.</string>
+    <string name="store_url_label">رابط المتجر</string>
+    <string name="store_url_invalid">اكتب رابطًا صحيحًا يبدأ بـ https، مثل https://ajiad.alabbasco.com</string>
+    <string name="lock_label">اطلب قفل الجوال (البصمة أو الرمز) عند فتح التطبيق</string>
+    <string name="lock_unavailable">قفل التطبيق يحتاج قفلًا مفعّلًا على الجوال (بصمة أو رمز)</string>
+    <string name="unlock_body">افتح القفل للدخول إلى لوحة المتجر</string>
+    <string name="save">حفظ وفتح المتجر</string>
+    <string name="settings_note">عند تغيير المتجر يُسجَّل خروجك من المتجر السابق وتتوقف تنبيهاته على هذا الجوال. تنبيهات المتجر الجديد تعمل إذا كان مضبوطًا على مشروع Firebase نفسه.</string>
 </resources>
